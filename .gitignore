@@ -1,0 +1,18 @@
+cat << 'EOF' > .gitignore
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.env
+
+# PyInstaller build artifacts
+build/
+dist/
+*.spec
+*.app
+*.exe
+
+# macOS
+.DS_Store
+EOF
