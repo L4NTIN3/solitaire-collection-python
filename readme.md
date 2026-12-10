@@ -2,6 +2,12 @@
 
 A classic Solitaire collection built with Python and Pygame.
 
+## 💡 Why I Built This
+
+I created this project because I wanted a clean, classic Solitaire game I could play completely offline—with no internet connection required and zero ads. 
+
+This entire collection was built through **vibe coding**.
+
 ---
 
 ## 📦 Creating a Standalone Desktop Application (Double-Click to Run)
