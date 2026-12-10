@@ -1,6 +1,7 @@
 import math
 import random
 import pygame
+from localization import Translator
 
 # Vakiot korttien ja pelipöydän mittoihin
 CARD_W = 86
@@ -224,7 +225,8 @@ class VictoryCascade:
 
 class UIRenderer:
 
-  def __init__(self):
+  def __init__(self, translator=None):
+    self.translator = translator or Translator("en")
     self.font_title = self._load_font(36, bold=True)
     self.font_ui = self._load_font(20, bold=True)
     self.font_sub = self._load_font(16, bold=False)
@@ -240,8 +242,9 @@ class UIRenderer:
 
   def _load_font(self, size, bold=False):
     candidates = [
-        "DejaVu Sans",
         "Arial Unicode MS",
+        "DejaVu Sans",
+        "Geeza Pro",
         "Apple Symbols",
         "Segoe UI Symbol",
         "Helvetica",
@@ -303,7 +306,6 @@ class UIRenderer:
     ace_font = self.font_ace_small if is_small else self.font_ace_big
 
     if card.suit == "♠":
-      # Pataässän kultainen varjostus ja koristeviivat ylä- ja alapuolella
       gold_surf = ace_font.render(card.suit, True, GOLD_ROYAL)
       surface.blit(gold_surf, gold_surf.get_rect(center=(cx + 2, cy + 2)))
       line_w = 18 if is_small else 24
@@ -326,17 +328,17 @@ class UIRenderer:
     c_surf = ace_font.render(card.suit, True, txt_col)
     surface.blit(c_surf, c_surf.get_rect(center=(cx, cy)))
 
-  def _draw_court_figure(self, surface, rank, cx, cy, is_small, primary_col, gold_col):
+  def _draw_court_figure(
+      self, surface, rank, cx, cy, is_small, primary_col, gold_col
+  ):
     """Piirtää symmetrisen, klassisen pelikorttihahmon (J, Q, K) kehyksen keskelle."""
     scale = 0.78 if is_small else 1.0
     s = lambda v: int(round(v * scale))
 
-    # Pää / kasvokuvio keskellä
     head_r = s(7)
     pygame.draw.circle(surface, (252, 232, 206), (cx, cy - s(4)), head_r)
     pygame.draw.circle(surface, (90, 75, 60), (cx, cy - s(4)), head_r, width=1)
 
-    # Kuninkaallinen viitta / hartiat
     robe_pts = [
         (cx - s(16), cy + s(22)),
         (cx - s(12), cy + s(5)),
@@ -346,7 +348,6 @@ class UIRenderer:
     pygame.draw.polygon(surface, primary_col, robe_pts)
     pygame.draw.polygon(surface, gold_col, robe_pts, width=1)
 
-    # Kultainen kaulus / rintakoriste
     pygame.draw.line(
         surface, gold_col, (cx - s(9), cy + s(6)), (cx + s(9), cy + s(6)), width=2
     )
@@ -355,7 +356,6 @@ class UIRenderer:
     )
 
     if rank == 13:
-      # KUNINGAS: Kolmikärkinen kultakruunu + miekka
       crown_pts = [
           (cx - s(9), cy - s(11)),
           (cx - s(10), cy - s(19)),
@@ -367,7 +367,6 @@ class UIRenderer:
       ]
       pygame.draw.polygon(surface, gold_col, crown_pts)
       pygame.draw.polygon(surface, (110, 80, 15), crown_pts, width=1)
-      # Parta
       pygame.draw.arc(
           surface,
           (80, 75, 70),
@@ -377,7 +376,6 @@ class UIRenderer:
           width=2,
       )
     elif rank == 12:
-      # KUNINGATAR: Siro tiara + ruusu kädessä
       tiara_pts = [
           (cx - s(8), cy - s(11)),
           (cx - s(5), cy - s(17)),
@@ -387,10 +385,8 @@ class UIRenderer:
       ]
       pygame.draw.polygon(surface, gold_col, tiara_pts)
       pygame.draw.polygon(surface, (130, 95, 20), tiara_pts, width=1)
-      # Ruusu rinnalla
       pygame.draw.circle(surface, (220, 45, 75), (cx + s(8), cy + s(12)), s(3))
     elif rank == 11:
-      # JÄTKÄ: Paašin lakki sulalla + hilpari
       cap_pts = [
           (cx - s(9), cy - s(10)),
           (cx - s(7), cy - s(16)),
@@ -399,11 +395,18 @@ class UIRenderer:
       ]
       pygame.draw.polygon(surface, primary_col, cap_pts)
       pygame.draw.line(
-          surface, gold_col, (cx - s(9), cy - s(10)), (cx + s(9), cy - s(10)), width=2
+          surface,
+          gold_col,
+          (cx - s(9), cy - s(10)),
+          (cx + s(9), cy - s(10)),
+          width=2,
       )
-      # Sulka lakissa
       pygame.draw.line(
-          surface, WHITE, (cx + s(5), cy - s(15)), (cx + s(11), cy - s(21)), width=2
+          surface,
+          WHITE,
+          (cx + s(5), cy - s(15)),
+          (cx + s(11), cy - s(21)),
+          width=2,
       )
 
   def _draw_court_artwork(self, surface, card, rect, txt_col):
@@ -419,7 +422,6 @@ class UIRenderer:
         rect.height - pad_y * 2,
     )
 
-    # Klassinen kerma-/sinisävyinen tausta ja tuplakehys
     bg_tint = (252, 245, 235) if card.color == "red" else (240, 245, 252)
     primary_col = (195, 34, 44) if card.color == "red" else (28, 64, 128)
     pygame.draw.rect(surface, bg_tint, frame, border_radius=4)
@@ -427,7 +429,6 @@ class UIRenderer:
     inner_frame = frame.inflate(-4, -4)
     pygame.draw.rect(surface, GOLD_ROYAL, inner_frame, width=1, border_radius=3)
 
-    # Keskihahmo
     self._draw_court_figure(
         surface,
         card.rank,
@@ -438,7 +439,6 @@ class UIRenderer:
         GOLD_ROYAL,
     )
 
-    # Pienet maasymbolit kehyksen ylävasemmassa ja alaoikeassa kulmassa
     c_font = self.font_court_suit_sm if is_small else self.font_court_suit
     s_top = c_font.render(card.suit, True, txt_col)
     s_bot = pygame.transform.rotate(s_top, 180)
@@ -546,6 +546,7 @@ class UIRenderer:
       can_undo=False,
   ):
     """Piirtää tumman peittokalvon, voittoanimaation ja Voitto / Peli päättyi -kortin."""
+    t = self.translator.get
     overlay = pygame.Surface((980, 720), pygame.SRCALPHA)
     overlay.fill((8, 22, 14, 175 if won else 195))
     surface.blit(overlay, (0, 0))
@@ -564,18 +565,22 @@ class UIRenderer:
     pygame.draw.rect(surface, border_col, card_rect, width=3, border_radius=18)
 
     if won:
-      title_txt = "VOITTO!"
+      title_txt = t("victory")
       title_col = (255, 220, 70)
     else:
-      title_txt = "PELI PÄÄTTYI"
+      title_txt = t("game_over")
       title_col = (255, 115, 115)
 
     t_surf = self.font_title.render(title_txt, True, title_col)
     surface.blit(t_surf, t_surf.get_rect(center=(490, 245)))
 
     time_str = self.format_time(elapsed_seconds)
-    stats_1 = f"Taso: {difficulty_label}  •  Aika: {time_str}  •  Siirrot: {moves}"
-    stats_2 = f"Loppupisteet: {score} p"
+    stats_1 = (
+        f"{t('level')}: {difficulty_label}  •  "
+        f"{t('time')}: {time_str}  •  "
+        f"{t('moves')}: {moves}"
+    )
+    stats_2 = f"{t('final_score')}: {score} p"
 
     s1_surf = self.font_sub.render(stats_1, True, (215, 238, 222))
     s2_surf = self.font_ui.render(stats_2, True, (255, 225, 110))
@@ -587,10 +592,16 @@ class UIRenderer:
     )
 
     btn_new = Button(
-        275, 385, 200, 52, "Uusi peli", bg=(35, 135, 75), hover_bg=(48, 170, 95)
+        275,
+        385,
+        200,
+        52,
+        t("new_game"),
+        bg=(35, 135, 75),
+        hover_bg=(48, 170, 95),
     )
     btn_quit = Button(
-        505, 385, 200, 52, "Lopeta", bg=(175, 48, 48), hover_bg=(210, 62, 62)
+        505, 385, 200, 52, t("quit"), bg=(175, 48, 48), hover_bg=(210, 62, 62)
     )
     btn_new.draw(surface, self.font_ui, mouse_pos)
     btn_quit.draw(surface, self.font_ui, mouse_pos)
@@ -602,7 +613,7 @@ class UIRenderer:
           452,
           250,
           42,
-          "↩ Peruuta edellinen siirto",
+          t("undo_last"),
           bg=(165, 115, 25),
           hover_bg=(195, 140, 35),
       )

@@ -10,6 +10,17 @@ This entire collection was built through **vibe coding**.
 
 ---
 
+## 🌍 Languages & Adding New Translations
+
+The game includes built-in support for **English** (default), **Finnish**, **German**, **Estonian**, **Swedish**, **Northern Sami**, and **Persian (Farsi)**. You can switch languages anytime from the **Settings** menu in the top-right corner.
+
+All UI strings are stored in **`translations.json`**. To add a new language:
+1. Open `translations.json`.
+2. Copy the `"en"` block, give it a new language code (e.g., `"es"`), and set `"_name": "Español"`.
+3. Translate the text values—the new language will automatically appear in the in-game Settings menu.
+
+---
+
 ## 📦 Creating a Standalone Desktop Application (Double-Click to Run)
 
 You can package this game into a standalone executable application so you can launch it directly by double-clicking an icon on your desktop—without opening a terminal or running Python commands every time.
@@ -31,7 +42,7 @@ Run the following commands once in **Terminal** inside the project folder:
 
 ```bash
 pip3 install pygame pyinstaller
-pyinstaller --noconfirm --onedir --windowed --name "Solitaire" main.py
+pyinstaller --noconfirm --onedir --windowed --add-data "translations.json:." --name "Solitaire" main.py
 ```
 
 * Your clickable macOS application is created at **`dist/Solitaire.app`**.
@@ -47,7 +58,7 @@ Run the following commands once in **Command Prompt** or **PowerShell** inside t
 
 ```bash
 pip install pygame pyinstaller
-pyinstaller --noconfirm --onefile --windowed --name "Solitaire" main.py
+pyinstaller --noconfirm --onefile --windowed --add-data "translations.json;." --name "Solitaire" main.py
 ```
 
 * Your clickable Windows executable is created at **`dist\Solitaire.exe`**.
@@ -61,7 +72,7 @@ Run the following commands once in **Terminal** inside the project folder:
 
 ```bash
 pip3 install pygame pyinstaller
-pyinstaller --noconfirm --onefile --windowed --name "Solitaire" main.py
+pyinstaller --noconfirm --onefile --windowed --add-data "translations.json:." --name "Solitaire" main.py
 ```
 
 * Your executable binary is created at **`dist/Solitaire`**.

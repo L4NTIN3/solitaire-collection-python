@@ -1,8 +1,8 @@
 import copy
+import random
+import time
 import pygame
-from settings import DIFFICULTY_SHORT
-from solvable import generate_spider_deal
-from ui import BG_DARK, Button, CARD_H, CARD_W, Card, HINT_HIGHLIGHT
+from ui import BG_COLOR, BG_DARK, CARD_H, CARD_W, HINT_HIGHLIGHT, RANKS, Button, Card
 
 
 class SpiderGame:
@@ -11,16 +11,23 @@ class SpiderGame:
     self.ui = renderer
     self.settings = settings
     self.back_callback = back_callback
-    self.btn_menu = Button(14, 674, 108, 36, "← Valikko")
+    t = self.ui.translator.get
+    self.btn_menu = Button(14, 674, 108, 36, t("menu_btn"))
     self.btn_hint = Button(
-        592, 674, 102, 36, "💡 Vihje", bg=(35, 130, 75), hover_bg=(48, 165, 95)
+        592,
+        674,
+        102,
+        36,
+        t("hint_btn"),
+        bg=(35, 130, 75),
+        hover_bg=(48, 165, 95),
     )
     self.btn_undo = Button(
         702,
         674,
         118,
         36,
-        "↩ Peruuta",
+        t("undo_btn"),
         bg=(165, 115, 25),
         hover_bg=(195, 140, 35),
     )
@@ -29,401 +36,490 @@ class SpiderGame:
         674,
         138,
         36,
-        "Uusi peli",
+        t("new_game"),
         bg=(28, 78, 158),
         hover_bg=(40, 100, 195),
     )
     self.end_buttons = (None, None, None)
     self.new_game()
 
+  def _generate_solvable_deck(self, difficulty):
+    """Generoi läpäistävän Spider-pakan, jossa avaus- ja jakokierrokset etenevät."""
+    max_attempts = 80 if difficulty == "easy" else 40
+    best_deck = None
+    best_score = -1
+
+    for _ in range(max_attempts):
+      deck = [Card("♠", r, False) for _ in range(8) for r in RANKS]
+      random.shuffle(deck)
+      if self._simulate_solvable(deck, difficulty):
+        return deck
+
+      top_ranks = [deck[53 - i].rank for i in range(10)]
+      sc = sum(
+          1
+          for i in range(10)
+          for j in range(10)
+          if abs(top_ranks[i] - top_ranks[j]) == 1
+      )
+      if sc > best_score:
+        best_score = sc
+        best_deck = deck
+
+    return best_deck
+
+  def _simulate_solvable(self, deck, difficulty):
+    d = [Card(c.suit, c.rank, False) for c in deck]
+    cols = [[] for _ in range(10)]
+    for i in range(54):
+      c = d.pop()
+      if i >= 44:
+        c.face_up = True
+      cols[i % 10].append(c)
+
+    stock = d
+    completed = 0
+
+    for _ in range(360):
+      if completed == 8:
+        return True
+
+      for col in cols:
+        if len(col) >= 13:
+          tail = col[-13:]
+          if all(c.face_up for c in tail) and [c.rank for c in tail] == list(
+              range(13, 0, -1)
+          ):
+            del col[-13:]
+            completed += 1
+            if col and not col[-1].face_up:
+              col[-1].face_up = True
+
+      progressed = False
+      for s_i, col in enumerate(cols):
+        if not col:
+          continue
+        start = len(col) - 1
+        while (
+            start > 0
+            and col[start - 1].face_up
+            and col[start - 1].rank == col[start].rank + 1
+        ):
+          start -= 1
+        top_card = col[start]
+
+        for t_i, t_col in enumerate(cols):
+          if s_i == t_i:
+            continue
+          if t_col and t_col[-1].rank == top_card.rank + 1:
+            if start > 0 or len(t_col) > 0:
+              t_col.extend(col[start:])
+              del col[start:]
+              if col and not col[-1].face_up:
+                col[-1].face_up = True
+              progressed = True
+              break
+        if progressed:
+          break
+
+      if progressed:
+        continue
+
+      empty_cols = [i for i, c in enumerate(cols) if not c]
+      if empty_cols:
+        for s_i, col in enumerate(cols):
+          if len(col) > 1:
+            start = len(col) - 1
+            while (
+                start > 0
+                and col[start - 1].face_up
+                and col[start - 1].rank == col[start].rank + 1
+            ):
+              start -= 1
+            if start > 0 and not col[start - 1].face_up:
+              t_i = empty_cols[0]
+              cols[t_i].extend(col[start:])
+              del col[start:]
+              col[-1].face_up = True
+              progressed = True
+              break
+
+      if progressed:
+        continue
+
+      if stock and all(len(c) > 0 for c in cols):
+        for col in cols:
+          c = stock.pop()
+          c.face_up = True
+          col.append(c)
+      else:
+        break
+
+    threshold = 6 if difficulty == "easy" else 4
+    return completed >= threshold
+
   def new_game(self):
-    self.ui.victory_cascade.stop()
-    self.moves = 0
+    diff = self.settings.difficulty
+    if diff in ("easy", "normal"):
+      deck = self._generate_solvable_deck(diff)
+    else:
+      deck = [Card("♠", r, False) for _ in range(8) for r in RANKS]
+      random.shuffle(deck)
+
+    self.columns = [[] for _ in range(10)]
+    for i in range(54):
+      c = deck.pop()
+      if i >= 44:
+        c.face_up = True
+      self.columns[i % 10].append(c)
+
+    self.stock = deck
+    self.completed_sets = 0
     self.score = 500
-    self.start_ticks = pygame.time.get_ticks()
-    self.elapsed_seconds = 0
-    self.completed_suits = []
+    self.moves = 0
     self.won = False
     self.game_over = False
-    self.warning_timer = 0
+    self.start_time = time.time()
+    self.elapsed_seconds = 0
+    self.ui.victory_cascade.stop()
+
     self.history = []
+    self.btn_undo.enabled = False
 
-    self.tableau, self.stock = generate_spider_deal(self.settings.difficulty)
-    self.selected_cards = []
-    self.selected_source = None
-
-    self.dragging_cards = []
-    self.drag_source = None
+    self.dragging = None
     self.drag_offset = (0, 0)
-    self.mouse_down_pos = None
+    self.drag_start_pos = (0, 0)
+    self.has_dragged = False
+    self.selected = None  # (moving_cards, src_idx)
+    self.warning_timer = 0
     self.hint_data = None
-    self.check_game_state()
-
-  def _add_score(self, delta):
-    self.score = max(0, self.score + delta)
-
-  def clear_hint(self):
-    self.hint_data = None
-
-  def is_valid_sequence(self, cards):
-    for i in range(len(cards) - 1):
-      if not cards[i].face_up or not cards[i + 1].face_up:
-        return False
-      if cards[i].suit != cards[i + 1].suit:
-        return False
-      if cards[i].rank != cards[i + 1].rank + 1:
-        return False
-    return True
-
-  def find_available_move(self):
-    for src_idx, col in enumerate(self.tableau):
-      for row_idx in range(len(col) - 1, -1, -1):
-        seq = col[row_idx:]
-        if not self.is_valid_sequence(seq):
-          break
-        if (
-            row_idx > 0
-            and col[row_idx - 1].face_up
-            and col[row_idx - 1].suit == seq[0].suit
-            and col[row_idx - 1].rank == seq[0].rank + 1
-        ):
-          continue
-
-        card = seq[0]
-        for dst_idx, dst_col in enumerate(self.tableau):
-          if src_idx == dst_idx:
-            continue
-          if not dst_col and row_idx == 0:
-            continue
-          if not dst_col or dst_col[-1].rank == card.rank + 1:
-            t_rect = (
-                dst_col[-1].rect
-                if dst_col
-                else pygame.Rect(25 + dst_idx * 94, 165, CARD_W, CARD_H)
-            )
-            return {
-                "cards": seq,
-                "target_rect": t_rect,
-                "text": f"Vihje: {card} sarakkeeseen {dst_idx + 1}",
-            }
-
-    if self.stock:
-      if all(len(c) > 0 for c in self.tableau):
-        return {
-            "cards": [],
-            "target_rect": pygame.Rect(30, 22, CARD_W, CARD_H),
-            "text": "Vihje: Jaa uusi rivi pakasta",
-        }
-      total_cards = sum(len(c) for c in self.tableau)
-      if total_cards >= 10:
-        for src_idx, col in enumerate(self.tableau):
-          if len(col) > 1:
-            for dst_idx, dst_col in enumerate(self.tableau):
-              if not dst_col:
-                return {
-                    "cards": [col[-1]],
-                    "target_rect": pygame.Rect(
-                        25 + dst_idx * 94, 165, CARD_W, CARD_H
-                    ),
-                    "text": f"Vihje: Siirrä {col[-1]} tyhjään sarakkeeseen",
-                }
-
-    return None
-
-  def check_game_state(self):
-    if len(self.completed_suits) == 8:
-      if not self.won:
-        time_bonus = max(0, 500 - self.elapsed_seconds)
-        self._add_score(time_bonus)
-      self.won = True
-      return
-    if self.find_available_move() is None:
-      self.game_over = True
-
-  def trigger_hint(self):
-    if self.won or self.game_over:
-      return
-    self.clear_selection()
-    self.hint_data = self.find_available_move()
-    if self.hint_data is None:
-      self.game_over = True
-    else:
-      self._add_score(-2)
 
   def save_state(self):
     state = (
-        copy.deepcopy(self.tableau),
+        copy.deepcopy(self.columns),
         copy.deepcopy(self.stock),
-        list(self.completed_suits),
-        self.moves,
+        self.completed_sets,
         self.score,
+        self.moves,
     )
     self.history.append(state)
+    self.btn_undo.enabled = True
 
   def undo(self):
     if not self.history:
       return
     (
-        self.tableau,
+        self.columns,
         self.stock,
-        self.completed_suits,
+        self.completed_sets,
+        self.score,
         self.moves,
-        prev_score,
     ) = self.history.pop()
-    self.score = max(0, prev_score - 15)
+    self.btn_undo.enabled = len(self.history) > 0
+    self.selected = None
+    self.dragging = None
+    self.hint_data = None
     self.won = False
     self.game_over = False
-    self.clear_selection()
-    self.clear_hint()
-    self.dragging_cards = []
-    self.drag_source = None
+    self.ui.victory_cascade.stop()
 
-  def clear_selection(self):
-    self.selected_cards = []
-    self.selected_source = None
+  def check_win(self):
+    if self.completed_sets == 8:
+      self.won = True
+      return True
+    return False
+
+  def is_game_over(self):
+    if self.won:
+      return False
+    return self.find_available_move() is None
+
+  def is_movable_stack(self, cards):
+    for i in range(len(cards) - 1):
+      if (
+          not cards[i].face_up
+          or not cards[i + 1].face_up
+          or cards[i].rank != cards[i + 1].rank + 1
+      ):
+        return False
+    return True
+
+  def check_completed_suit(self, col_idx):
+    col = self.columns[col_idx]
+    if len(col) >= 13:
+      last_13 = col[-13:]
+      if all(c.face_up for c in last_13) and [c.rank for c in last_13] == list(
+          range(13, 0, -1)
+      ):
+        del col[-13:]
+        self.completed_sets += 1
+        self.score += 100
+        if col and not col[-1].face_up:
+          col[-1].face_up = True
+        self.check_win()
+
+  def _execute_move(self, moving_cards, src_idx, t_col):
+    if t_col == src_idx:
+      return False
+    col = self.columns[t_col]
+    first_card = moving_cards[0]
+    if not col or col[-1].rank == first_card.rank + 1:
+      self.save_state()
+      self.columns[t_col].extend(moving_cards)
+      del self.columns[src_idx][-len(moving_cards) :]
+      if self.columns[src_idx] and not self.columns[src_idx][-1].face_up:
+        self.columns[src_idx][-1].face_up = True
+      self.score = max(0, self.score - 1)
+      self.moves += 1
+      self.hint_data = None
+      self.selected = None
+      self.check_completed_suit(t_col)
+      if not self.check_win():
+        self.game_over = self.is_game_over()
+      return True
+    return False
+
+  def find_available_move(self):
+    t = self.ui.translator.get
+    for src_idx, col in enumerate(self.columns):
+      for idx in range(len(col)):
+        stack = col[idx:]
+        if self.is_movable_stack(stack):
+          card = stack[0]
+          is_full_seq_top = idx == 0 or not col[idx - 1].face_up
+          if not is_full_seq_top:
+            continue
+
+          for dst_idx, dst_col in enumerate(self.columns):
+            if src_idx == dst_idx:
+              continue
+            if dst_col and dst_col[-1].rank == card.rank + 1:
+              return {
+                  "card": card,
+                  "type": "column",
+                  "col": dst_idx,
+                  "text": t("hint_column", card=card, col=dst_idx + 1),
+              }
+
+    if self.stock and all(len(c) > 0 for c in self.columns):
+      return {
+          "card": None,
+          "type": "stock",
+          "text": t("hint_deal_spider"),
+      }
+
+    for src_idx, col in enumerate(self.columns):
+      if col:
+        for dst_idx, dst_col in enumerate(self.columns):
+          if not dst_col:
+            return {
+                "card": col[-1],
+                "type": "column",
+                "col": dst_idx,
+                "text": t("hint_empty_col", card=col[-1]),
+            }
+    return None
 
   def handle_event(self, event):
     if self.won or self.game_over:
       if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-        pos = event.pos
         btn_new, btn_quit, btn_undo = self.end_buttons
-        if btn_new and btn_new.is_clicked(pos):
+        if btn_new and btn_new.is_clicked(event.pos):
           self.new_game()
-        elif btn_quit and btn_quit.is_clicked(pos):
+          return
+        if btn_quit and btn_quit.is_clicked(event.pos):
+          self.ui.victory_cascade.stop()
           self.back_callback()
-        elif btn_undo and btn_undo.is_clicked(pos):
+          return
+        if btn_undo and btn_undo.is_clicked(event.pos):
           self.undo()
+          return
       return
 
-    if event.type == pygame.KEYDOWN:
-      if event.key == pygame.K_z and (
-          event.mod & (pygame.KMOD_CTRL | pygame.KMOD_META)
-      ):
-        self.undo()
-        return
-      if event.key == pygame.K_h:
-        self.trigger_hint()
-        return
+    if event.type == pygame.MOUSEMOTION:
+      if self.dragging and not self.has_dragged:
+        dx = abs(event.pos[0] - self.drag_start_pos[0])
+        dy = abs(event.pos[1] - self.drag_start_pos[1])
+        if dx > 6 or dy > 6:
+          self.has_dragged = True
+      return
 
     if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
       pos = event.pos
-      self.mouse_down_pos = pos
-
       if self.btn_menu.is_clicked(pos):
         self.back_callback()
-        return
-      if self.btn_hint.is_clicked(pos):
-        self.trigger_hint()
-        return
-      if self.btn_undo.is_clicked(pos):
-        self.undo()
         return
       if self.btn_new.is_clicked(pos):
         self.new_game()
         return
+      if self.btn_undo.is_clicked(pos):
+        self.undo()
+        return
+      if self.btn_hint.is_clicked(pos):
+        self.hint_data = self.find_available_move()
+        return
 
-      if pygame.Rect(30, 22, CARD_W, CARD_H).collidepoint(pos) and self.stock:
-        self.clear_selection()
-        if any(len(col) == 0 for col in self.tableau):
+      stock_rect = pygame.Rect(830, 22, 115, CARD_H)
+      if self.stock and stock_rect.collidepoint(pos):
+        self.selected = None
+        if any(len(c) == 0 for c in self.columns):
           self.warning_timer = 120
-          return
-        self.save_state()
-        self.clear_hint()
-        for col in self.tableau:
-          c = self.stock.pop()
-          c.face_up = True
-          col.append(c)
-        self.moves += 1
-        self._add_score(-1)
-        self.check_completed_runs()
-        self.check_game_state()
+        else:
+          self.save_state()
+          self.hint_data = None
+          for col_idx in range(10):
+            c = self.stock.pop()
+            c.face_up = True
+            self.columns[col_idx].append(c)
+            self.check_completed_suit(col_idx)
+          self.moves += 1
+          if not self.check_win():
+            self.game_over = self.is_game_over()
         return
 
-      if self.selected_cards:
-        if self.selected_cards[0].rect.collidepoint(pos):
-          self.clear_selection()
-          return
+      # Jos korttipino on valittuna, kokeile siirtoa klikattuun kohdesarakkeeseen
+      if self.selected:
+        sel_cards, sel_idx = self.selected
+        for t_col in range(10):
+          col = self.columns[t_col]
+          col_rect = (
+              pygame.Rect(22 + t_col * 95, 175, 82, max(CARD_H, col[-1].rect.bottom - 175))
+              if col
+              else pygame.Rect(22 + t_col * 95, 175, 82, CARD_H)
+          )
+          if col_rect.collidepoint(pos):
+            if t_col == sel_idx and sel_cards[0].rect.collidepoint(pos):
+              self.selected = None
+              return
+            if self._execute_move(sel_cards, sel_idx, t_col):
+              return
 
-        self.try_move(self.selected_cards, self.selected_source, pos)
-        self.clear_selection()
-        return
-
-      for col_idx, col in enumerate(self.tableau):
-        for row_idx in range(len(col) - 1, -1, -1):
-          c = col[row_idx]
-          if c.face_up and c.rect.collidepoint(pos):
-            seq = col[row_idx:]
-            if self.is_valid_sequence(seq):
-              self.dragging_cards = seq
-              self.drag_source = (col_idx, row_idx)
-              self.drag_offset = (pos[0] - c.rect.x, pos[1] - c.rect.y)
+      # Valitse kortti tai pino sarakkeesta
+      for col_idx, col in enumerate(self.columns):
+        for card_idx in range(len(col) - 1, -1, -1):
+          card = col[card_idx]
+          if card.face_up and card.rect.collidepoint(pos):
+            moving_cards = col[card_idx:]
+            if self.is_movable_stack(moving_cards):
+              self.dragging = (moving_cards, col_idx)
+              self.drag_offset = (pos[0] - card.rect.x, pos[1] - card.rect.y)
+              self.drag_start_pos = pos
+              self.has_dragged = False
             return
 
+      self.selected = None
+
     elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
-      if self.dragging_cards:
-        dist = 0
-        if self.mouse_down_pos:
-          dx = event.pos[0] - self.mouse_down_pos[0]
-          dy = event.pos[1] - self.mouse_down_pos[1]
-          dist = (dx * dx + dy * dy) ** 0.5
+      if not self.dragging:
+        return
 
-        if dist < 6:
-          self.selected_cards = list(self.dragging_cards)
-          self.selected_source = self.drag_source
+      moving_cards, src_idx = self.dragging
+
+      if not self.has_dragged:
+        if self.selected and self.selected[0][0] == moving_cards[0]:
+          self.selected = None
         else:
-          self.try_move(self.dragging_cards, self.drag_source, event.pos)
+          self.selected = (moving_cards, src_idx)
+        self.dragging = None
+        return
 
-        self.dragging_cards = []
-        self.drag_source = None
-        self.mouse_down_pos = None
+      first_card = moving_cards[0]
+      drop_center = first_card.rect.center
 
-  def is_actively_dragged(self):
-    if not self.dragging_cards or not self.mouse_down_pos:
-      return False
-    mx, my = pygame.mouse.get_pos()
-    dx = mx - self.mouse_down_pos[0]
-    dy = my - self.mouse_down_pos[1]
-    return (dx * dx + dy * dy) ** 0.5 >= 6
+      for t_col in range(10):
+        if t_col == src_idx:
+          continue
+        col = self.columns[t_col]
+        target_rect = (
+            col[-1].rect.inflate(15, 40)
+            if col
+            else pygame.Rect(22 + t_col * 95, 165, 82, CARD_H + 50)
+        )
+        if target_rect.collidepoint(drop_center):
+          if self._execute_move(moving_cards, src_idx, t_col):
+            break
 
-  def try_move(self, cards, source, pos):
-    src_col_idx, start_idx = source
-    bottom_card = cards[0]
-
-    for col_idx in range(10):
-      if col_idx == src_col_idx:
-        continue
-      col = self.tableau[col_idx]
-      target_rect = (
-          col[-1].rect.inflate(15, 45)
-          if col
-          else pygame.Rect(25 + col_idx * 94, 165, CARD_W, CARD_H)
-      )
-      if target_rect.collidepoint(pos):
-        if not col or col[-1].rank == bottom_card.rank + 1:
-          self.save_state()
-          self.clear_hint()
-          del self.tableau[src_col_idx][start_idx:]
-          flipped = False
-          if (
-              self.tableau[src_col_idx]
-              and not self.tableau[src_col_idx][-1].face_up
-          ):
-            self.tableau[src_col_idx][-1].face_up = True
-            flipped = True
-          col.extend(cards)
-          self.moves += 1
-          self._add_score(-1 + (5 if flipped else 0))
-          self.check_completed_runs()
-          self.check_game_state()
-          return True
-    return False
-
-  def check_completed_runs(self):
-    for col in self.tableau:
-      if len(col) >= 13:
-        last_13 = col[-13:]
-        if (
-            self.is_valid_sequence(last_13)
-            and last_13[0].rank == 13
-            and last_13[-1].rank == 1
-        ):
-          suit = last_13[0].suit
-          del col[-13:]
-          flipped = False
-          if col and not col[-1].face_up:
-            col[-1].face_up = True
-            flipped = True
-          self.completed_suits.append(suit)
-          self._add_score(100 + (5 if flipped else 0))
+      self.dragging = None
+      self.has_dragged = False
 
   def draw(self, surface):
-    if not (self.won or self.game_over):
-      self.elapsed_seconds = (pygame.time.get_ticks() - self.start_ticks) // 1000
+    if not self.won and not self.game_over:
+      self.elapsed_seconds = time.time() - self.start_time
 
-    real_mouse = pygame.mouse.get_pos()
-    board_mouse = (-100, -100) if (self.won or self.game_over) else real_mouse
-    actively_dragging = self.is_actively_dragged()
-    hint_cards = self.hint_data["cards"] if self.hint_data else []
+    surface.fill(BG_COLOR)
+    mouse_pos = pygame.mouse.get_pos()
 
-    stock_hint = (
-        self.hint_data is not None
-        and self.hint_data["target_rect"] == pygame.Rect(30, 22, CARD_W, CARD_H)
-    )
+    t = self.ui.translator.get
+    hint_card = self.hint_data["card"] if self.hint_data else None
+    hint_type = self.hint_data["type"] if self.hint_data else None
+    selected_cards = self.selected[0] if self.selected else []
+    dragging_cards = self.dragging[0] if (self.dragging and self.has_dragged) else []
+
     deals = len(self.stock) // 10
     if deals > 0:
-      self.ui.draw_card(
-          surface, Card("♠", 1, False), 30, 22, is_hint=stock_hint
-      )
-      lbl = self.ui.font_ui.render(f"Jaa ({deals})", True, (255, 255, 255))
-      surface.blit(
-          lbl, lbl.get_rect(center=(30 + CARD_W // 2, 22 + CARD_H // 2))
-      )
-    else:
-      self.ui.draw_empty_slot(surface, 30, 22, "Tyhjä")
-
-    for i in range(8):
-      x = 200 + i * 94
-      if i < len(self.completed_suits):
+      for d in range(deals):
         self.ui.draw_card(
-            surface, Card(self.completed_suits[i], 13, True), x, 22
+            surface,
+            self.stock[-1],
+            830 + d * 8,
+            22,
+            w=82,
+            is_hint=(hint_type == "stock" and d == deals - 1),
         )
-      else:
-        self.ui.draw_empty_slot(surface, x, 22, "K-A")
+      lbl = self.ui.font_ui.render(
+          t("deal_count", n=deals), True, (255, 255, 255)
+      )
+      surface.blit(lbl, (830, 150))
+    else:
+      self.ui.draw_empty_slot(surface, 830, 22, "0", w=82)
 
-    for col_idx, col in enumerate(self.tableau):
-      x = 25 + col_idx * 94
-      self.ui.draw_empty_slot(surface, x, 165)
-      step = min(25, 380 // max(1, len(col)))
-      for row_idx, card in enumerate(col):
-        if actively_dragging and card in self.dragging_cards:
-          continue
-        y = 165 + row_idx * step
-        is_sel = card in self.selected_cards
+    for i in range(self.completed_sets):
+      self.ui.draw_card(surface, Card("♠", 13, True), 30 + i * 28, 22, w=82)
+    if self.completed_sets == 0:
+      self.ui.draw_empty_slot(surface, 30, 22, t("empty_slot"), w=82)
+
+    for col_idx, col in enumerate(self.columns):
+      x = 22 + col_idx * 95
+      visible = [c for c in col if c not in dragging_cards]
+      is_col_hint = hint_type == "column" and self.hint_data.get("col") == col_idx
+      if not visible:
+        self.ui.draw_empty_slot(surface, x, 175, w=82, is_hint=is_col_hint)
+      y = 175
+      for r_idx, card in enumerate(visible):
+        is_last = r_idx == len(visible) - 1
         self.ui.draw_card(
             surface,
             card,
             x,
             y,
-            is_selected=is_sel,
-            is_hint=(card in hint_cards),
+            w=82,
+            is_hovered=card.face_up and card.rect.collidepoint(mouse_pos),
+            is_selected=(card in selected_cards),
+            is_hint=(card == hint_card) or (is_last and is_col_hint),
         )
+        y += 23 if card.face_up else 11
 
-    if self.hint_data and self.hint_data["target_rect"] and not stock_hint:
-      pygame.draw.rect(
-          surface,
-          HINT_HIGHLIGHT,
-          self.hint_data["target_rect"],
-          width=4,
-          border_radius=10,
-      )
-
-    if actively_dragging:
-      for idx, card in enumerate(self.dragging_cards):
-        dx = board_mouse[0] - self.drag_offset[0]
-        dy = board_mouse[1] - self.drag_offset[1] + idx * 25
-        self.ui.draw_card(surface, card, dx, dy, is_dragging=True)
+    if self.dragging and self.has_dragged:
+      moving_cards, _ = self.dragging
+      dx = mouse_pos[0] - self.drag_offset[0]
+      dy = mouse_pos[1] - self.drag_offset[1]
+      for idx, card in enumerate(moving_cards):
+        self.ui.draw_card(
+            surface, card, dx, dy + idx * 23, w=82, is_dragging=True
+        )
 
     if self.warning_timer > 0:
       self.warning_timer -= 1
       warn = self.ui.font_ui.render(
-          "Täytä tyhjät sarakkeet ennen jakoa!", True, (255, 100, 100)
+          t("spider_empty_warn"), True, (255, 100, 100)
       )
-      surface.blit(warn, warn.get_rect(center=(490, 642)))
+      surface.blit(warn, warn.get_rect(center=(490, 90)))
 
-    # Alapalkki (y = 664..720)
-    pygame.draw.rect(surface, BG_DARK, (0, 664, 980, 56))
-    locked = self.won or self.game_over
-    self.btn_menu.enabled = not locked
-    self.btn_undo.enabled = len(self.history) > 0 and not locked
-    self.btn_hint.enabled = not locked
-    self.btn_new.enabled = not locked
+    pygame.draw.rect(surface, BG_DARK, (0, 666, 980, 54))
+    pygame.draw.line(surface, (42, 110, 68), (0, 666), (980, 666), width=1)
 
-    self.btn_menu.draw(surface, self.ui.font_ui, board_mouse)
-    self.btn_hint.draw(surface, self.ui.font_ui, board_mouse)
-    self.btn_undo.draw(surface, self.ui.font_ui, board_mouse)
-    self.btn_new.draw(surface, self.ui.font_ui, board_mouse)
-
-    diff_lbl = DIFFICULTY_SHORT[self.settings.difficulty]
+    self.btn_undo.enabled = len(self.history) > 0
+    diff_lbl = self.settings.difficulty_short()
     time_str = self.ui.format_time(self.elapsed_seconds)
     if self.hint_data:
       title = self.ui.font_sub.render(
@@ -433,11 +529,16 @@ class SpiderGame:
       )
     else:
       title = self.ui.font_sub.render(
-          f"SPIDER ({diff_lbl})  |  ⏱ {time_str}  |  ★ {self.score} p  |  Siirrot: {self.moves}",
+          f"SPIDER ({diff_lbl})  |  ⏱ {time_str}  |  ★ {self.score} p  |  {t('moves')}: {self.moves}",
           True,
           (220, 240, 225),
       )
     surface.blit(title, title.get_rect(center=(360, 692)))
+
+    self.btn_menu.draw(surface, self.ui.font_sub, mouse_pos)
+    self.btn_hint.draw(surface, self.ui.font_sub, mouse_pos)
+    self.btn_undo.draw(surface, self.ui.font_sub, mouse_pos)
+    self.btn_new.draw(surface, self.ui.font_sub, mouse_pos)
 
     if self.won or self.game_over:
       self.end_buttons = self.ui.draw_end_overlay(
@@ -446,7 +547,7 @@ class SpiderGame:
           self.moves,
           self.elapsed_seconds,
           self.score,
-          diff_lbl,
-          real_mouse,
+          self.settings.difficulty_label(),
+          mouse_pos,
           can_undo=len(self.history) > 0,
       )

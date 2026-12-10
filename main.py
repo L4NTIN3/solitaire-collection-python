@@ -3,7 +3,7 @@ import pygame
 from freecell import FreeCellGame
 from klondike import KlondikeGame
 from pyramid import PyramidGame
-from settings import DIFFICULTY_LABELS, GameSettings, SettingsMenu
+from settings import GameSettings, SettingsMenu
 from spider import SpiderGame
 from tripeaks import TriPeaksGame
 from ui import BG_COLOR, BG_DARK, Button, UIRenderer
@@ -18,7 +18,7 @@ class SolitaireApp:
     pygame.init()
     self.settings = GameSettings()
     self.screen = pygame.display.set_mode((VIRTUAL_W, VIRTUAL_H))
-    pygame.display.set_caption("Pasianssikokoelma")
+    pygame.display.set_caption(self.settings.translator.get("app_title"))
 
     self.virtual_surface = pygame.Surface((VIRTUAL_W, VIRTUAL_H))
     self.scale = 1.0
@@ -26,7 +26,7 @@ class SolitaireApp:
     self.offset_y = 0
 
     self.clock = pygame.time.Clock()
-    self.ui = UIRenderer()
+    self.ui = UIRenderer(translator=self.settings.translator)
     self.current_view = None
 
     self.btn_klondike = Button(170, 235, 300, 58, "Klondike")
@@ -40,12 +40,12 @@ class SolitaireApp:
         490,
         300,
         52,
-        "Asetukset",
+        "",
         bg=(28, 78, 158),
         hover_bg=(40, 100, 195),
     )
     self.btn_quit = Button(
-        390, 565, 200, 46, "Lopeta", bg=(175, 45, 45), hover_bg=(210, 60, 60)
+        390, 565, 200, 46, "", bg=(175, 45, 45), hover_bg=(210, 60, 60)
     )
 
   def toggle_fullscreen(self):
@@ -149,17 +149,21 @@ class SolitaireApp:
           else:
             self.current_view.draw(self.virtual_surface)
         else:
+          t = self.settings.translator.get
           title = self.ui.font_title.render(
-              "PASIANSSIKOKOELMA", True, (255, 255, 255)
+              t("app_title_upper"), True, (255, 255, 255)
           )
-          diff_name = DIFFICULTY_LABELS[self.settings.difficulty]
+          diff_name = self.settings.difficulty_label()
           sub = self.ui.font_sub.render(
-              f"Vaikeustaso: {diff_name}  •  F11 = Koko näyttö",
+              t("subtitle_main", diff=diff_name),
               True,
               (165, 215, 175),
           )
           self.virtual_surface.blit(title, title.get_rect(center=(490, 125)))
           self.virtual_surface.blit(sub, sub.get_rect(center=(490, 170)))
+
+          self.btn_settings.text = t("settings")
+          self.btn_quit.text = t("quit")
 
           self.btn_klondike.draw(
               self.virtual_surface, self.ui.font_ui, virtual_mouse

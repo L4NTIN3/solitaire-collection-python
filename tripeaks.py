@@ -1,8 +1,8 @@
 import copy
+import random
+import time
 import pygame
-from settings import DIFFICULTY_SHORT
-from solvable import generate_tripeaks_deal
-from ui import BG_DARK, Button, Card, HINT_HIGHLIGHT
+from ui import BG_COLOR, BG_DARK, HINT_HIGHLIGHT, RANKS, SUITS, Button, Card
 
 
 class TriPeaksGame:
@@ -11,16 +11,23 @@ class TriPeaksGame:
     self.ui = renderer
     self.settings = settings
     self.back_callback = back_callback
-    self.btn_menu = Button(14, 674, 108, 36, "← Valikko")
+    t = self.ui.translator.get
+    self.btn_menu = Button(14, 674, 108, 36, t("menu_btn"))
     self.btn_hint = Button(
-        592, 674, 102, 36, "💡 Vihje", bg=(35, 130, 75), hover_bg=(48, 165, 95)
+        592,
+        674,
+        102,
+        36,
+        t("hint_btn"),
+        bg=(35, 130, 75),
+        hover_bg=(48, 165, 95),
     )
     self.btn_undo = Button(
         702,
         674,
         118,
         36,
-        "↩ Peruuta",
+        t("undo_btn"),
         bg=(165, 115, 25),
         hover_bg=(195, 140, 35),
     )
@@ -29,7 +36,7 @@ class TriPeaksGame:
         674,
         138,
         36,
-        "Uusi peli",
+        t("new_game"),
         bg=(28, 78, 158),
         hover_bg=(40, 100, 195),
     )
@@ -38,310 +45,324 @@ class TriPeaksGame:
     self.end_buttons = (None, None, None)
     self.new_game()
 
-  def _build_layout_from_deck(self, deck):
-    nodes = []
-    step_x = 84
-    start_x_base = 85
+  def _generate_solvable_deck(self, difficulty):
+    """Generoi läpäistävän TriPeaks-pakan, joka ratkeaa nostopakalla."""
+    max_attempts = 160 if difficulty == "easy" else 80
+    best_deck = None
+    best_cleared = -1
 
-    for c in [1.5, 4.5, 7.5]:
-      nodes.append({
-          "x": start_x_base + c * step_x,
-          "y": 40,
-          "card": deck.pop(),
-          "children": [],
-      })
+    for _ in range(max_attempts):
+      deck = [Card(s, r, False) for s in SUITS for r in RANKS]
+      random.shuffle(deck)
+      cleared = self._simulate_cleared(deck)
+      if cleared == 28:
+        return deck
+      if cleared > best_cleared:
+        best_cleared = cleared
+        best_deck = deck
 
-    for i, c in enumerate([1, 2, 4, 5, 7, 8]):
-      idx = len(nodes)
-      nodes.append({
-          "x": start_x_base + c * step_x,
-          "y": 100,
-          "card": deck.pop(),
-          "children": [],
-      })
-      nodes[i // 2]["children"].append(idx)
+    return best_deck
 
-    for i, c in enumerate([0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5]):
-      idx = len(nodes)
-      nodes.append({
-          "x": start_x_base + c * step_x,
-          "y": 160,
-          "card": deck.pop(),
-          "children": [],
-      })
-      peak = i // 3
-      pos_in_peak = i % 3
-      r1_base = 3 + peak * 2
-      if pos_in_peak in (0, 1):
-        nodes[r1_base]["children"].append(idx)
-      if pos_in_peak in (1, 2):
-        nodes[r1_base + 1]["children"].append(idx)
+  def _simulate_cleared(self, deck):
+    d = [Card(c.suit, c.rank, False) for c in deck]
+    board = [None] * 28
+    for i in range(28):
+      c = d.pop()
+      if i >= 18:
+        c.face_up = True
+      board[i] = c
 
-    for i in range(10):
-      idx = len(nodes)
-      nodes.append({
-          "x": start_x_base + i * step_x,
-          "y": 220,
-          "card": deck.pop(),
-          "children": [],
-      })
-      r2_start = 9
-      if i > 0:
-        nodes[r2_start + i - 1]["children"].append(idx)
-      if i < 9:
-        nodes[r2_start + i]["children"].append(idx)
+    waste_top = d.pop()
+    stock = d
+
+    def blockers(idx):
+      if idx < 3:
+        return (idx * 2 + 3, idx * 2 + 4)
+      if idx < 9:
+        offset = idx - 3
+        return (9 + offset + offset // 2, 10 + offset + offset // 2)
+      if idx < 18:
+        return (idx + 9, idx + 10)
+      return ()
+
+    def free(idx):
+      if board[idx] is None:
+        return False
+      return all(board[b] is None for b in blockers(idx))
+
+    while True:
+      # Etsi pelattavat kortit ja suosi niitä jotka vapauttavat eniten uusia
+      playable = [
+          i
+          for i in range(28)
+          if free(i) and self.is_adjacent_rank(board[i], waste_top)
+      ]
+      if playable:
+        chosen = min(playable)
+        waste_top = board[chosen]
+        board[chosen] = None
+        continue
+      elif stock:
+        waste_top = stock.pop()
+        continue
+      else:
+        break
+
+    return sum(1 for c in board if c is None)
+
+  def new_game(self):
+    diff = self.settings.difficulty
+    if diff in ("easy", "normal"):
+      deck = self._generate_solvable_deck(diff)
+    else:
+      deck = [Card(s, r, False) for s in SUITS for r in RANKS]
+      random.shuffle(deck)
+
+    self.board = [None] * 28
+    self.positions = []
+
+    for p in range(3):
+      self.positions.append((190 + p * 264, 70))
+
+    for p in range(3):
+      base_x = 146 + p * 264
+      self.positions.append((base_x, 140))
+      self.positions.append((base_x + 88, 140))
+
+    for c in range(9):
+      self.positions.append((102 + c * 88, 210))
+
+    for c in range(10):
+      self.positions.append((58 + c * 88, 280))
+
+    for i in range(28):
+      c = deck.pop()
+      if i >= 18:
+        c.face_up = True
+      self.board[i] = c
 
     first_waste = deck.pop()
     first_waste.face_up = True
-    return nodes, [first_waste], deck
-
-  def new_game(self):
-    self.ui.victory_cascade.stop()
+    self.waste = [first_waste]
+    self.stock = deck
+    self.score = 0
     self.moves = 0
     self.streak = 0
-    self.score = 100
-    self.start_ticks = pygame.time.get_ticks()
-    self.elapsed_seconds = 0
     self.won = False
     self.game_over = False
+    self.start_time = time.time()
+    self.elapsed_seconds = 0
+    self.ui.victory_cascade.stop()
+
     self.history = []
+    self.btn_undo.enabled = False
     self.hint_data = None
-
-    self.nodes, self.waste, self.stock = generate_tripeaks_deal(
-        self.settings.difficulty, self._build_layout_from_deck
-    )
-    self.update_exposed_cards()
-    self.check_end_state()
-
-  def _add_score(self, delta):
-    self.score = max(0, self.score + delta)
-
-  def clear_hint(self):
-    self.hint_data = None
-
-  def find_available_move(self):
-    for node in reversed(self.nodes):
-      card = node["card"]
-      if card and self.is_node_free(node) and self.can_play_card(card):
-        return {
-            "cards": [card],
-            "highlight_stock": False,
-            "text": f"Vihje: Pelaa {card}",
-        }
-    if self.stock:
-      return {
-          "cards": [],
-          "highlight_stock": True,
-          "text": "Vihje: Nosta kortti pakasta",
-      }
-    return None
-
-  def trigger_hint(self):
-    if self.won or self.game_over:
-      return
-    self.hint_data = self.find_available_move()
-    if self.hint_data is None:
-      self.game_over = True
-    else:
-      self._add_score(-2)
-
-  def update_exposed_cards(self):
-    for node in self.nodes:
-      if node["card"] is None:
-        continue
-      is_free = all(
-          self.nodes[ch]["card"] is None for ch in node["children"]
-      )
-      if is_free:
-        node["card"].face_up = True
-
-  def is_node_free(self, node):
-    if node["card"] is None:
-      return False
-    return all(self.nodes[ch]["card"] is None for ch in node["children"])
-
-  def can_play_card(self, card):
-    top = self.waste[-1]
-    diff = abs(card.rank - top.rank)
-    return diff == 1 or diff == 12
 
   def save_state(self):
-    self.history.append((
-        copy.deepcopy(self.nodes),
+    state = (
+        copy.deepcopy(self.board),
         copy.deepcopy(self.stock),
         copy.deepcopy(self.waste),
+        self.score,
         self.moves,
         self.streak,
-        self.score,
-    ))
+    )
+    self.history.append(state)
+    self.btn_undo.enabled = True
 
   def undo(self):
     if not self.history:
       return
     (
-        self.nodes,
+        self.board,
         self.stock,
         self.waste,
+        self.score,
         self.moves,
         self.streak,
-        prev_score,
     ) = self.history.pop()
-    self.score = max(0, prev_score - 15)
+    self.btn_undo.enabled = len(self.history) > 0
+    self.hint_data = None
     self.won = False
     self.game_over = False
-    self.clear_hint()
+    self.ui.victory_cascade.stop()
 
-  def check_end_state(self):
-    if all(n["card"] is None for n in self.nodes):
-      if not self.won:
-        time_bonus = max(0, 300 - self.elapsed_seconds)
-        stock_bonus = len(self.stock) * 15
-        self._add_score(time_bonus + stock_bonus)
+  def get_blocking_indices(self, idx):
+    if idx < 3:
+      return (idx * 2 + 3, idx * 2 + 4)
+    if idx < 9:
+      offset = idx - 3
+      return (9 + offset + offset // 2, 10 + offset + offset // 2)
+    if idx < 18:
+      return (idx + 9, idx + 10)
+    return ()
+
+  def is_card_free(self, idx):
+    if self.board[idx] is None:
+      return False
+    b1, b2 = self.get_blocking_indices(idx)
+    return self.board[b1] is None and self.board[b2] is None
+
+  def update_face_up_cards(self):
+    for i in range(28):
+      if self.board[i] is not None and self.is_card_free(i):
+        self.board[i].face_up = True
+
+  def is_adjacent_rank(self, card1, card2):
+    diff = abs(card1.rank - card2.rank)
+    return diff == 1 or diff == 12
+
+  def check_win(self):
+    if all(c is None for c in self.board):
       self.won = True
-      return
-    if self.find_available_move() is None:
-      self.game_over = True
+      return True
+    return False
+
+  def is_game_over(self):
+    if self.won:
+      return False
+    return self.find_available_move() is None
+
+  def find_available_move(self):
+    t = self.ui.translator.get
+    top_waste = self.waste[-1]
+    for i in range(27, -1, -1):
+      card = self.board[i]
+      if card is not None and self.is_card_free(i):
+        if self.is_adjacent_rank(card, top_waste):
+          return {
+              "card": card,
+              "type": "board",
+              "text": t("hint_play_card", card=card),
+          }
+
+    if self.stock:
+      return {
+          "card": None,
+          "type": "stock",
+          "text": t("hint_draw_stock"),
+      }
+    return None
 
   def handle_event(self, event):
     if self.won or self.game_over:
       if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-        pos = event.pos
         btn_new, btn_quit, btn_undo = self.end_buttons
-        if btn_new and btn_new.is_clicked(pos):
+        if btn_new and btn_new.is_clicked(event.pos):
           self.new_game()
-        elif btn_quit and btn_quit.is_clicked(pos):
+          return
+        if btn_quit and btn_quit.is_clicked(event.pos):
+          self.ui.victory_cascade.stop()
           self.back_callback()
-        elif btn_undo and btn_undo.is_clicked(pos):
+          return
+        if btn_undo and btn_undo.is_clicked(event.pos):
           self.undo()
+          return
       return
-
-    if event.type == pygame.KEYDOWN:
-      if event.key == pygame.K_z and (
-          event.mod & (pygame.KMOD_CTRL | pygame.KMOD_META)
-      ):
-        self.undo()
-        return
-      if event.key == pygame.K_h:
-        self.trigger_hint()
-        return
 
     if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
       pos = event.pos
       if self.btn_menu.is_clicked(pos):
         self.back_callback()
         return
-      if self.btn_hint.is_clicked(pos):
-        self.trigger_hint()
+      if self.btn_new.is_clicked(pos):
+        self.new_game()
         return
       if self.btn_undo.is_clicked(pos):
         self.undo()
         return
-      if self.btn_new.is_clicked(pos):
-        self.new_game()
+      if self.btn_hint.is_clicked(pos):
+        self.hint_data = self.find_available_move()
         return
 
       stock_rect = pygame.Rect(370, 480, self.card_w, self.card_h)
-      if stock_rect.collidepoint(pos) and self.stock:
+      if self.stock and stock_rect.collidepoint(pos):
         self.save_state()
-        self.clear_hint()
         c = self.stock.pop()
         c.face_up = True
         self.waste.append(c)
-        self.moves += 1
         self.streak = 0
-        self._add_score(-5)
-        self.check_end_state()
+        self.moves += 1
+        self.hint_data = None
+        if not self.check_win():
+          self.game_over = self.is_game_over()
         return
 
-      for idx, node in reversed(list(enumerate(self.nodes))):
-        card = node["card"]
-        if (
-            card
-            and self.is_node_free(node)
-            and card.rect.collidepoint(pos)
-            and self.can_play_card(card)
-        ):
-          self.save_state()
-          self.clear_hint()
-          node["card"] = None
-          self.waste.append(card)
-          self.moves += 1
-          self.streak += 1
-          peak_bonus = 50 if idx in (0, 1, 2) else 0
-          self._add_score(10 * self.streak + peak_bonus)
-          self.update_exposed_cards()
-          self.check_end_state()
-          return
+      top_waste = self.waste[-1]
+      for i in range(27, -1, -1):
+        card = self.board[i]
+        if card is not None and self.is_card_free(i):
+          if card.rect.collidepoint(pos) and self.is_adjacent_rank(
+              card, top_waste
+          ):
+            self.save_state()
+            self.waste.append(card)
+            self.board[i] = None
+            self.streak += 1
+            self.score += 15 * self.streak
+            self.moves += 1
+            self.hint_data = None
+            self.update_face_up_cards()
+            if not self.check_win():
+              self.game_over = self.is_game_over()
+            return
 
   def draw(self, surface):
-    if not (self.won or self.game_over):
-      self.elapsed_seconds = (pygame.time.get_ticks() - self.start_ticks) // 1000
+    if not self.won and not self.game_over:
+      self.elapsed_seconds = time.time() - self.start_time
 
-    real_mouse = pygame.mouse.get_pos()
-    board_mouse = (-100, -100) if (self.won or self.game_over) else real_mouse
-    hint_cards = self.hint_data["cards"] if self.hint_data else []
+    surface.fill(BG_COLOR)
+    mouse_pos = pygame.mouse.get_pos()
 
-    for node in self.nodes:
-      card = node["card"]
-      if card is None:
-        continue
-      free = self.is_node_free(node)
-      playable = free and self.can_play_card(card)
-      is_hov = playable and card.rect.collidepoint(board_mouse)
-      self.ui.draw_card(
-          surface,
-          card,
-          int(node["x"]),
-          int(node["y"]),
-          is_hovered=is_hov,
-          is_hint=(card in hint_cards),
-          w=self.card_w,
-          h=self.card_h,
-      )
+    t = self.ui.translator.get
+    hint_card = self.hint_data["card"] if self.hint_data else None
+    hint_type = self.hint_data["type"] if self.hint_data else None
 
-    stock_hint = self.hint_data and self.hint_data["highlight_stock"]
+    for i in range(28):
+      card = self.board[i]
+      if card is not None:
+        x, y = self.positions[i]
+        is_free = self.is_card_free(i)
+        self.ui.draw_card(
+            surface,
+            card,
+            x,
+            y,
+            w=self.card_w,
+            h=self.card_h,
+            is_hovered=is_free and card.rect.collidepoint(mouse_pos),
+            is_hint=(card == hint_card),
+        )
+
     if self.stock:
       self.ui.draw_card(
           surface,
-          Card("♠", 1, False),
+          self.stock[-1],
           370,
           480,
-          is_hovered=pygame.Rect(
-              370, 480, self.card_w, self.card_h
-          ).collidepoint(board_mouse),
-          is_hint=bool(stock_hint),
           w=self.card_w,
           h=self.card_h,
+          is_hint=(hint_type == "stock"),
       )
-      cnt = self.ui.font_ui.render(str(len(self.stock)), True, (255, 255, 255))
-      surface.blit(
-          cnt,
-          cnt.get_rect(center=(370 + self.card_w // 2, 480 + self.card_h // 2)),
+      cnt = self.ui.font_sub.render(
+          f"{len(self.stock)}", True, (255, 255, 255)
       )
+      surface.blit(cnt, (396, 592))
     else:
       self.ui.draw_empty_slot(
-          surface, 370, 480, "Tyhjä", w=self.card_w, h=self.card_h
+          surface, 370, 480, t("empty_slot"), w=self.card_w, h=self.card_h
       )
 
     if self.waste:
       self.ui.draw_card(
-          surface, self.waste[-1], 510, 480, w=self.card_w, h=self.card_h
+          surface, self.waste[-1], 490, 480, w=self.card_w, h=self.card_h
       )
 
-    # Alapalkki (y = 664..720)
-    pygame.draw.rect(surface, BG_DARK, (0, 664, 980, 56))
-    locked = self.won or self.game_over
-    self.btn_menu.enabled = not locked
-    self.btn_undo.enabled = len(self.history) > 0 and not locked
-    self.btn_hint.enabled = not locked
-    self.btn_new.enabled = not locked
+    pygame.draw.rect(surface, BG_DARK, (0, 666, 980, 54))
+    pygame.draw.line(surface, (42, 110, 68), (0, 666), (980, 666), width=1)
 
-    self.btn_menu.draw(surface, self.ui.font_ui, board_mouse)
-    self.btn_hint.draw(surface, self.ui.font_ui, board_mouse)
-    self.btn_undo.draw(surface, self.ui.font_ui, board_mouse)
-    self.btn_new.draw(surface, self.ui.font_ui, board_mouse)
-
-    diff_lbl = DIFFICULTY_SHORT[self.settings.difficulty]
+    self.btn_undo.enabled = len(self.history) > 0
+    diff_lbl = self.settings.difficulty_short()
     time_str = self.ui.format_time(self.elapsed_seconds)
     if self.hint_data:
       title = self.ui.font_sub.render(
@@ -351,11 +372,16 @@ class TriPeaksGame:
       )
     else:
       title = self.ui.font_sub.render(
-          f"TRIPEAKS ({diff_lbl})  |  ⏱ {time_str}  |  ★ {self.score} p  |  Putki: {self.streak}",
+          f"TRIPEAKS ({diff_lbl})  |  ⏱ {time_str}  |  ★ {self.score} p  |  {t('streak')}: {self.streak}",
           True,
           (220, 240, 225),
       )
     surface.blit(title, title.get_rect(center=(360, 692)))
+
+    self.btn_menu.draw(surface, self.ui.font_sub, mouse_pos)
+    self.btn_hint.draw(surface, self.ui.font_sub, mouse_pos)
+    self.btn_undo.draw(surface, self.ui.font_sub, mouse_pos)
+    self.btn_new.draw(surface, self.ui.font_sub, mouse_pos)
 
     if self.won or self.game_over:
       self.end_buttons = self.ui.draw_end_overlay(
@@ -364,7 +390,7 @@ class TriPeaksGame:
           self.moves,
           self.elapsed_seconds,
           self.score,
-          diff_lbl,
-          real_mouse,
+          self.settings.difficulty_label(),
+          mouse_pos,
           can_undo=len(self.history) > 0,
       )
